@@ -501,6 +501,26 @@ class ModelMeta(type):
             attrs, fields_db_projection, is_abstract
         )
 
+        # Validate that field names don't conflict with Model methods
+        if name != "Model" and not is_abstract:
+            _RESERVED_MODEL_NAMES = {
+                "save", "delete", "fetch_related", "refresh_from_db",
+                "clone", "update_from_dict", "register_listener",
+                "get_or_create", "update_or_create", "create",
+                "bulk_create", "bulk_update", "in_bulk",
+                "first", "last", "filter", "latest", "earliest",
+                "exclude", "annotate", "all", "get", "raw",
+                "exists", "get_or_none", "fetch_for_list",
+                "select_for_update", "describe", "get_table",
+            }
+            for field_name in fields_map:
+                if field_name in _RESERVED_MODEL_NAMES:
+                    raise ConfigurationError(
+                        f"Field '{field_name}' on model '{name}' conflicts with a "
+                        f"built-in Model method. Please use a different field name "
+                        f"or set 'source_field' to map to the desired database column."
+                    )
+
         # Clean the class attributes
         for slot in fields_map:
             attrs.pop(slot, None)
@@ -1407,6 +1427,35 @@ class Model(metaclass=ModelMeta):
         :param sql: The raw sql.
         """
         return cls._db_queryset(using_db).raw(sql)
+
+    @classmethod
+    def get_table(cls) -> "Table":
+        """
+        Returns the PyPika Table object for this model.
+
+        This is useful for building custom PyPika queries that can be executed
+        via :func:`tortoise.query_api.execute_pypika`.
+
+        .. code-block:: python3
+
+            from pypika_tortoise import Query
+            from tortoise.query_api import execute_pypika
+
+            table = MyModel.get_table()
+            query = Query.from_(table).select(table.star)
+            result = await execute_pypika(query)
+
+        :returns: A PyPika Table object representing this model's database table.
+        :raises ConfigurationError: If the model has not been initialized yet
+            (i.e., Tortoise.init has not been called).
+        """
+        if not cls._meta.db_table:
+            raise ConfigurationError(
+                f"Model {cls.__name__} has not been initialized. "
+                "Make sure to call Tortoise.init() before using get_table()."
+            )
+        return cls._meta.basetable
+
 
     @classmethod
     def exists(
